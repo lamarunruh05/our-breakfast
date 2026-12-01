@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffcf33">
+<title>Our Breakfast</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, homey, quick — a two-person kitchen tool used half-awake
+   IDEA: the order pad clipped beside the farm-kitchen stove: tickets in, pantry shelf ticked
+   PICTURE: the working app itself — big menu cards with ingredient chips that go red when out
+   COLOUR and TYPE: yolk yellow band, coffee-brown ink, tomato accent, leaf green for "in stock"; Fredoka + Nunito
+   LAYOUT: modest header, four tabs (bottom bar on phones), one column of cards, sheets slide up from below */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#1b140e);--card:light-dark(#fff8e1,#271d14);--line:light-dark(#f0dfae,#3d2e20);
+--ink:light-dark(#2a1a0e,#f6ead7);--soft:light-dark(#6d5642,#c9b49a);
+--yolk:#ffcf33;--yolkInk:#2a1a0e;--red:light-dark(#d7431f,#ff7a55);--redBg:light-dark(#fde4dc,#4a2016);
+--green:light-dark(#2f7a3d,#7fd18c);--greenBg:light-dark(#e1f3e3,#1d3a22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip;padding-bottom:84px}
+h1,h2,h3{font-family:Fredoka,Nunito,sans-serif;margin:0;line-height:1.1;text-wrap:balance}
+header{background:var(--yolk);color:var(--yolkInk);padding:22px max(5vw,16px) 18px;position:relative;overflow:hidden}
+header h1{font-size:clamp(32px,7vw,46px);font-weight:700}
+header p{margin:4px 0 0;font-weight:600;opacity:.8}
+header svg{position:absolute;right:max(4vw,10px);top:50%;transform:translateY(-50%);width:clamp(84px,18vw,130px);height:auto}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--bg);border-top:2px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{all:unset;cursor:pointer;text-align:center;padding:10px 4px 12px;font-weight:800;font-size:14px;color:var(--soft);position:relative;min-height:44px}
+nav button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 4px 0 var(--yolk)}
+nav button:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
+.badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;line-height:20px;margin-left:4px}
+@media(min-width:760px){nav{position:sticky;top:0;bottom:auto;border:0;border-bottom:2px solid var(--line)}body{padding-bottom:20px}}
+main{max-width:760px;margin:0 auto;padding:18px max(4vw,14px)}
+section[hidden]{display:none}
+.lead{color:var(--soft);margin:0 0 14px;font-weight:600}
+.card{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
+.card h3{font-size:22px;font-weight:600}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px;background:var(--greenBg);color:var(--green)}
+.chip.out{background:var(--redBg);color:var(--red);text-decoration:line-through}
+.miss{color:var(--red);font-weight:800;font-size:14px;margin-top:8px}
+.btn{font:800 16px Nunito,sans-serif;border:0;border-radius:14px;padding:11px 18px;min-height:44px;cursor:pointer;background:var(--yolk);color:var(--yolkInk)}
+.btn.ghost{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.btn.red{background:var(--red);color:#fff}
+.btn.green{background:var(--green);color:var(--bg)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+label{display:block;font-weight:800;margin:12px 0 6px}
+input,textarea{width:100%;font:16px Nunito,sans-serif;padding:12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+.hint{font-size:13px;color:var(--soft)}
+.stock{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.stock:last-child{border:0}
+.stock .nm{flex:1;font-weight:700}
+.tog{font:800 14px Nunito,sans-serif;border:0;border-radius:99px;padding:8px 14px;min-height:40px;min-width:92px;cursor:pointer}
+.tog.in{background:var(--greenBg);color:var(--green)}.tog.out{background:var(--redBg);color:var(--red)}
+.del{all:unset;cursor:pointer;color:var(--soft);font-size:20px;padding:6px 10px;border-radius:8px}
+.del:focus-visible{outline:3px solid var(--red)}
+.status{font-size:13px;font-weight:800;padding:3px 10px;border-radius:99px;background:var(--yolk);color:var(--yolkInk);white-space:nowrap}
+.status.done{background:var(--greenBg);color:var(--green)}
+.status.cooking{background:var(--redBg);color:var(--red)}
+.meta{font-size:13px;color:var(--soft);white-space:nowrap}
+.note{margin:8px 0 0;font-style:italic}
+.empty{text-align:center;color:var(--soft);padding:28px 10px;font-weight:600}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:20;background:var(--ink);color:var(--bg);font-weight:800;padding:14px 18px;border-radius:16px;max-width:min(92vw,460px);box-shadow:0 8px 30px #0005;display:flex;gap:12px;align-items:center}
+.toast[hidden]{display:none}
+.scrim{position:fixed;inset:0;background:#0007;z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.scrim[hidden]{display:none}
+.sheet{background:var(--bg);width:min(100%,560px);border-radius:22px 22px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto;animation:up .22s ease-out}
+@media(min-width:600px){.scrim{align-items:center}.sheet{border-radius:22px}}
+@keyframes up{from{transform:translateY(40px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.sheet{animation:none}}
+.wa{display:inline-block;margin-top:10px;font-weight:800;color:var(--green)}
+.warn{background:var(--redBg);color:var(--red);font-weight:700;padding:10px 14px;border-radius:12px;margin-bottom:12px}
+.warn[hidden]{display:none}
+.auth{max-width:420px;margin:0 auto}
+.pushbar{background:var(--yolk);color:var(--yolkInk);border-radius:16px;padding:14px 16px;margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-weight:700}
+.pushbar[hidden]{display:none}
+.out-link{all:unset;cursor:pointer;font-weight:800;color:var(--yolkInk);text-decoration:underline;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Our Breakfast</h1>
+  <p id="hello">Pick it, send it, eat it.</p><button class="out-link" id="signOut" hidden>Sign out</button>
+  <svg viewBox="0 0 120 100" aria-hidden="true">
+    <ellipse cx="60" cy="88" rx="50" ry="8" fill="#0002"/>
+    <ellipse cx="60" cy="58" rx="54" ry="30" fill="#fff"/>
+    <ellipse cx="60" cy="54" rx="46" ry="24" fill="#fffdf6"/>
+    <path d="M30 56c-6-16 14-26 26-18 10-12 34-6 32 10 12 4 6 22-8 20-8 10-28 10-34 0-12 4-22-2-16-12z" fill="#fff" stroke="#f3e6c4" stroke-width="2"/>
+    <circle cx="60" cy="54" r="14" fill="#ffb000"/><circle cx="55" cy="49" r="4" fill="#ffe27a"/>
+  </svg>
+</header>
+<nav role="tablist" id="nav" hidden>
+  <button role="tab" id="t-order" aria-selected="true" data-tab="order">Order</button>
+  <button role="tab" id="t-kitchen" aria-selected="false" data-tab="kitchen">Kitchen<span id="kBadge"></span></button>
+  <button role="tab" id="t-stock" aria-selected="false" data-tab="stock">Stock<span id="sBadge"></span></button>
+  <button role="tab" id="t-ideas" aria-selected="false" data-tab="ideas">Ideas<span id="iBadge"></span></button>
+</nav>
+<main>
+  <div class="warn" id="warn" hidden></div>
+  <div class="pushbar" id="pushbar" hidden><span class="sp" id="pushTxt">Turn on notifications so this phone buzzes when breakfast news comes in.</span><button class="btn ghost" id="pushBtn" style="background:#fff">Turn on</button></div>
+  <section id="auth" class="auth" hidden>
+    <div class="card">
+      <h3 id="authTitle">Sign in</h3>
+      <form id="authForm">
+        <div id="nameWrap" hidden><label for="aName">Your first name</label><input id="aName" autocomplete="given-name"></div>
+        <label for="aEmail">Email</label><input id="aEmail" type="email" required autocomplete="email">
+        <label for="aPass">Password</label><input id="aPass" type="password" required minlength="6" autocomplete="current-password">
+        <div class="row" style="margin-top:14px"><button class="btn" id="authGo">Sign in</button><button type="button" class="btn ghost" id="authSwap">Create account</button></div>
+        <p class="hint" id="authMsg"></p>
+      </form>
+    </div>
+  </section>
+  <section id="order" hidden><p class="lead">What do you feel like this morning?</p><div id="menuList"><p class="empty">Loading the menu…</p></div></section>
+  <section id="kitchen" hidden><p class="lead">Orders come in here. Tap to update so the other person knows.</p><div id="orderList"></div></section>
+  <section id="stock" hidden>
+    <p class="lead">Tap an item to mark it in or out. Menus that need something missing show it right away.</p>
+    <div class="card"><form id="addStock" class="row"><input id="newItem" placeholder="Add an item, e.g. Queijo minas" aria-label="New stock item" style="flex:1"><button class="btn">Add</button></form></div>
+    <div class="card" id="stockList"></div>
+  </section>
+  <section id="ideas" hidden>
+    <div class="card">
+      <h3>Suggest a new breakfast</h3>
+      <form id="ideaForm">
+        <label for="ideaName">Name</label><input id="ideaName" required placeholder="e.g. Banana pancakes">
+        <label for="ideaIng">What goes in it</label><input id="ideaIng" required placeholder="Banana, eggs, oats, honey">
+        <p class="hint">Separate items with commas.</p>
+        <button class="btn" style="margin-top:6px">Send for approval</button>
+      </form>
+    </div>
+    <h2 style="font-size:24px;margin:20px 0 10px">Waiting for approval</h2><div id="pendingList"></div>
+    <h2 style="font-size:24px;margin:20px 0 10px">On the menu</h2><div id="activeList"></div>
+  </section>
+</main>
+<div class="toast" id="toast" hidden role="status"><span id="toastTxt"></span><button class="btn" id="toastBtn" style="padding:6px 12px;min-height:36px">OK</button></div>
+<div class="scrim" id="scrim" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<script src="/config.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
