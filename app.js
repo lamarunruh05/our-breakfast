@@ -5,25 +5,23 @@ const sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'item';
-const S = { menus: [], stock: {}, orders: [], names: {}, me: null, tab: 'order', signup: false };
-const fmt = (t) => { const d = new Date(t); const today = new Date().toDateString() === d.toDateString(); return (today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' · ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+const S = { menus: [], orders: [], names: {}, me: null, tab: 'order', signup: false, pendingReply: null };
 const who = (id) => (id === S.me ? 'You' : S.names[id] || 'Your partner');
-const missing = (m) => (m.items || []).filter((i) => !S.stock[slug(i)]?.in_stock);
-const cleanItems = (v) => [...new Set(v.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 20);
+const DAY = 20 * 3600 * 1000;
+const recent = (o) => Date.now() - new Date(o.created_at).getTime() < DAY;
 
 function warn(t) { const w = $('#warn'); w.textContent = t || ''; w.hidden = !t; }
 function toast(t) { $('#toastTxt').textContent = t; $('#toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => ($('#toast').hidden = true), 6000); }
 $('#toastBtn').onclick = () => ($('#toast').hidden = true);
 
 // ---------- tabs ----------
-const TABS = ['order', 'kitchen', 'stock', 'ideas'];
+const TABS = ['order', 'stock', 'ideas'];
 function setTab(t) {
   if (!TABS.includes(t)) t = 'order';
   S.tab = t;
   document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === t));
   TABS.forEach((id) => ($('#' + id).hidden = id !== t || !S.me));
-  if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+  if (location.hash !== '#' + t) history.replaceState(null, '', location.pathname + location.search + '#' + t);
 }
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 addEventListener('hashchange', () => setTab(location.hash.slice(1)));
@@ -42,8 +40,7 @@ async function run(p) {
 }
 async function load(table) {
   if (table === 'menus') { const { data } = await sb.from('menus').select('*').order('name'); S.menus = data || []; }
-  if (table === 'stock') { const { data } = await sb.from('stock').select('*'); S.stock = Object.fromEntries((data || []).map((r) => [r.id, r])); }
-  if (table === 'orders') { const { data } = await sb.from('orders').select('*').order('created_at', { ascending: false }).limit(40); S.orders = data || []; }
+  if (table === 'orders') { const { data } = await sb.from('orders').select('*').order('created_at', { ascending: false }).limit(20); S.orders = data || []; }
   if (table === 'profiles') { const { data } = await sb.from('profiles').select('id,name'); S.names = Object.fromEntries((data || []).map((p) => [p.id, (p.name || '').split(' ')[0]])); }
   render();
 }
@@ -53,46 +50,62 @@ let channel = null;
 function subscribe() {
   channel?.unsubscribe();
   channel = sb.channel('household');
-  ['menus', 'stock', 'orders', 'profiles'].forEach((t) => channel.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => reload(t)));
+  ['menus', 'orders', 'profiles'].forEach((t) => channel.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => reload(t)));
   channel.subscribe();
 }
-async function ensureStock(names) {
-  const rows = names.filter((n) => !S.stock[slug(n)]).map((n) => ({ id: slug(n), name: n, in_stock: false }));
-  if (!rows.length) return { error: null };
-  return sb.from('stock').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+
+// ---------- replies to an order ----------
+async function reply(orderId, status) {
+  const o = S.orders.find((x) => x.id === orderId);
+  if (!o) { toast('That order is no longer here.'); return; }
+  if (o.status !== 'new') { toast('Already answered.'); return; }
+  const ok = await run(sb.from('orders').update({ status, updated_by: S.me, updated_at: new Date().toISOString() }).eq('id', orderId));
+  if (!ok) return;
+  if (status === 'out' && o.menu_id) await run(sb.from('menus').update({ in_stock: false }).eq('id', o.menu_id));
+  toast(status === 'ok' ? 'Got it 👍' : status === 'out' ? `Marked ${o.menu_name} out of stock — he’ll get a notification` : 'Sent “Not today” — he’ll get a notification');
+}
+function handleLink() {
+  const q = new URLSearchParams(location.search);
+  const id = q.get('order'), r = q.get('reply');
+  if (!id) return;
+  history.replaceState(null, '', '/#order');
+  if (r === 'out' || r === 'unavailable') reply(id, r);
+  else setTimeout(() => document.querySelector(`[data-req="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200);
 }
 
 // ---------- render ----------
-function chips(m) { return (m.items || []).map((i) => `<span class="chip ${S.stock[slug(i)]?.in_stock ? '' : 'out'}">${esc(i)}</span>`).join(''); }
 function render() {
-  const active = S.menus.filter((m) => m.status === 'active').sort((a, b) => missing(a).length - missing(b).length || a.name.localeCompare(b.name));
+  const active = S.menus.filter((m) => m.status === 'active').sort((a, b) => (b.in_stock - a.in_stock) || a.name.localeCompare(b.name));
   const waiting = S.menus.filter((m) => m.status === 'pending');
-  $('#menuList').innerHTML = active.length ? active.map((m) => { const ms = missing(m); return `<div class="card"><div class="row"><h3 class="sp">${esc(m.name)}</h3><button class="btn" data-order="${esc(m.id)}" ${ms.length ? 'disabled' : ''}>${ms.length ? 'Out of stock' : 'I want this'}</button></div>
-    <div class="chips">${chips(m)}</div>${ms.length ? `<div class="miss">Missing: ${esc(ms.join(', '))}</div>` : ''}</div>`; }).join('') : '<p class="empty">No breakfasts yet. Add one in Ideas.</p>';
 
-  const newCount = S.orders.filter((o) => o.status === 'new' && o.ordered_by !== S.me).length;
-  $('#kBadge').innerHTML = newCount ? `<span class="badge">${newCount}</span>` : '';
-  $('#orderList').innerHTML = S.orders.length ? S.orders.map((o) => `<div class="card"><div class="row"><h3 class="sp">${esc(o.menu_name)}</h3><span class="status ${o.status === 'done' ? 'done' : o.status === 'cooking' ? 'cooking' : ''}">${o.status === 'done' ? 'Served' : o.status === 'cooking' ? 'Cooking' : 'New'}</span></div>
-    <div class="meta">${esc(who(o.ordered_by))} · ${esc(fmt(o.created_at))}</div>${o.note ? `<p class="note">“${esc(o.note)}”</p>` : ''}
-    <div class="row" style="margin-top:10px">${o.status === 'new' ? `<button class="btn" data-st="cooking" data-o="${esc(o.id)}">Start cooking</button>` : ''}${o.status !== 'done' ? `<button class="btn green" data-st="done" data-o="${esc(o.id)}">Served</button>` : ''}<span class="sp"></span><button class="del" data-delo="${esc(o.id)}" aria-label="Remove order">×</button></div></div>`).join('') : '<p class="empty">No orders yet.</p>';
+  // Requests for me (someone else ordered, not answered yet)
+  const reqs = S.orders.filter((o) => o.ordered_by !== S.me && o.status === 'new' && recent(o));
+  $('#requests').innerHTML = reqs.map((o) => `<div class="req" data-req="${esc(o.id)}"><div class="meta" style="color:inherit;opacity:.75">${esc(who(o.ordered_by))} wants</div><h3>${esc(o.menu_name)}</h3>${o.note ? `<p class="note">“${esc(o.note)}”</p>` : ''}
+    <div class="row" style="margin-top:12px"><button class="btn" data-reply="ok" data-o="${esc(o.id)}">OK 👍</button><button class="btn red" data-reply="out" data-o="${esc(o.id)}">Out of stock</button><button class="btn" data-reply="unavailable" data-o="${esc(o.id)}">Not today</button></div></div>`).join('');
 
-  const items = Object.values(S.stock).sort((a, b) => a.in_stock - b.in_stock || a.name.localeCompare(b.name));
-  const outN = items.filter((i) => !i.in_stock).length;
+  // My latest order today
+  const mine = S.orders.find((o) => o.ordered_by === S.me && recent(o));
+  const label = { new: 'sent ✓', ok: 'she’s on it 👍', out: 'out of stock — pick something else', unavailable: 'not today — pick something else' };
+  $('#myOrder').innerHTML = mine ? `<div class="mine ${mine.status === 'out' || mine.status === 'unavailable' ? 'bad' : ''}">Your order: ${esc(mine.menu_name)} · ${esc(label[mine.status] || mine.status)}</div>` : '';
+
+  $('#menuList').innerHTML = active.length ? active.map((m) => `<div class="card row"><h3 class="sp">${esc(m.name)}</h3>${m.in_stock ? `<button class="btn" data-order="${esc(m.id)}">I want this</button>` : '<span class="status cooking">Out of stock</span>'}</div>`).join('') : '<p class="empty">Nothing on the menu yet. Add breakfasts in Stock.</p>';
+
+  const outN = active.filter((m) => !m.in_stock).length;
   $('#sBadge').innerHTML = outN ? `<span class="badge">${outN}</span>` : '';
-  $('#stockList').innerHTML = items.length ? items.map((i) => `<div class="stock"><span class="nm">${esc(i.name)}</span><button class="tog ${i.in_stock ? 'in' : 'out'}" data-tog="${esc(i.id)}" aria-pressed="${!!i.in_stock}">${i.in_stock ? 'In stock' : 'Out'}</button><button class="del" data-dels="${esc(i.id)}" aria-label="Remove ${esc(i.name)}">×</button></div>`).join('') : '<p class="empty">Nothing in the pantry list yet.</p>';
+  $('#stockList').innerHTML = active.length ? active.map((m) => `<div class="stock"><span class="nm">${esc(m.name)}</span><button class="tog ${m.in_stock ? 'in' : 'out'}" data-tog="${esc(m.id)}" aria-pressed="${!!m.in_stock}">${m.in_stock ? 'In stock' : 'Out'}</button><button class="del" data-delm="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">×</button></div>`).join('') : '<p class="empty">No breakfasts yet. Add one above.</p>';
 
-  $('#iBadge').innerHTML = waiting.length ? `<span class="badge">${waiting.length}</span>` : '';
-  $('#pendingList').innerHTML = waiting.length ? waiting.map((m) => `<div class="card"><h3>${esc(m.name)}</h3><div class="meta">Suggested by ${esc(who(m.suggested_by))}</div><div class="chips">${chips(m)}</div>
-    <div class="row" style="margin-top:12px"><button class="btn green" data-appr="${esc(m.id)}">Approve</button><button class="btn ghost" data-decl="${esc(m.id)}">Decline</button></div></div>`).join('') : '<p class="empty">No suggestions waiting.</p>';
-  $('#activeList').innerHTML = active.length ? active.map((m) => `<div class="card row"><span class="sp" style="font-weight:800">${esc(m.name)}</span><button class="btn ghost" data-edit="${esc(m.id)}">Edit</button><button class="del" data-delm="${esc(m.id)}" aria-label="Remove ${esc(m.name)}">×</button></div>`).join('') : '<p class="empty">Nothing approved yet.</p>';
+  $('#iBadge').innerHTML = waiting.some((m) => m.suggested_by !== S.me) ? `<span class="badge">${waiting.filter((m) => m.suggested_by !== S.me).length}</span>` : '';
+  $('#pendingList').innerHTML = waiting.length ? waiting.map((m) => `<div class="card"><div class="row"><h3 class="sp">${esc(m.name)}</h3></div><div class="meta">Suggested by ${esc(who(m.suggested_by))}</div>
+    <div class="row" style="margin-top:12px">${m.suggested_by !== S.me ? `<button class="btn green" data-appr="${esc(m.id)}">Approve</button><button class="btn ghost" data-decl="${esc(m.id)}">Decline</button>` : `<span class="hint sp">Waiting for approval</span><button class="btn ghost" data-decl="${esc(m.id)}">Withdraw</button>`}</div></div>`).join('') : '<p class="empty">No suggestions waiting.</p>';
 }
 
 // ---------- actions ----------
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.reply) { b.disabled = true; await reply(d.o, d.reply); }
   if (d.order) {
     const m = S.menus.find((x) => x.id === d.order); if (!m) return;
-    openSheet(`<h2 style="font-size:28px">${esc(m.name)}</h2><label for="note">Anything special?</label><textarea id="note" rows="2" placeholder="Extra crispy, no sugar in the coffee…"></textarea><div class="row" style="margin-top:14px"><button class="btn" id="send">Send to kitchen</button><button class="btn ghost" id="cancel">Cancel</button></div>`);
+    openSheet(`<h2 style="font-size:28px">${esc(m.name)}</h2><label for="note">Anything special? (optional)</label><textarea id="note" rows="2" placeholder="e.g. with syrup, two please…"></textarea><div class="row" style="margin-top:14px"><button class="btn" id="send">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>`);
     $('#cancel').onclick = closeSheet;
     $('#send').onclick = async () => {
       $('#send').disabled = true;
@@ -100,41 +113,29 @@ document.addEventListener('click', async (e) => {
       closeSheet(); if (ok) toast('Sent! Her phone will buzz. ☕');
     };
   }
-  if (d.st) await run(sb.from('orders').update({ status: d.st, updated_by: S.me, updated_at: new Date().toISOString() }).eq('id', d.o));
-  if (d.delo) await run(sb.from('orders').delete().eq('id', d.delo));
-  if (d.tog) { const it = S.stock[d.tog]; if (it) await run(sb.from('stock').update({ in_stock: !it.in_stock, updated_at: new Date().toISOString() }).eq('id', d.tog)); }
-  if (d.dels) await run(sb.from('stock').delete().eq('id', d.dels));
+  if (d.tog) { const m = S.menus.find((x) => x.id === d.tog); if (m) await run(sb.from('menus').update({ in_stock: !m.in_stock }).eq('id', d.tog)); }
   if (d.decl) await run(sb.from('menus').delete().eq('id', d.decl));
+  if (d.appr) await run(sb.from('menus').update({ status: 'active', in_stock: true, approved_by: S.me }).eq('id', d.appr));
   if (d.delm) {
     const m = S.menus.find((x) => x.id === d.delm);
     openSheet(`<h2 style="font-size:26px">Remove ${esc(m?.name)}?</h2><p>It comes off the menu for both of you.</p><div class="row"><button class="btn red" id="yes">Remove</button><button class="btn ghost" id="cancel">Keep it</button></div>`);
     $('#cancel').onclick = closeSheet;
     $('#yes').onclick = async () => { await run(sb.from('menus').delete().eq('id', d.delm)); closeSheet(); };
   }
-  if (d.appr || d.edit) {
-    const m = S.menus.find((x) => x.id === (d.appr || d.edit)); if (!m) return;
-    openSheet(`<h2 style="font-size:28px">${d.appr ? 'Approve' : 'Edit'} breakfast</h2><label for="eName">Name</label><input id="eName" value="${esc(m.name)}"><label for="eIng">What goes in it</label><input id="eIng" value="${esc((m.items || []).join(', '))}"><p class="hint">New items go onto Stock as “Out” — tick them in once you’ve bought them.</p><div class="row" style="margin-top:12px"><button class="btn green" id="save">${d.appr ? 'Approve & add to menu' : 'Save'}</button><button class="btn ghost" id="cancel">Cancel</button></div>`);
-    $('#cancel').onclick = closeSheet;
-    $('#save').onclick = async () => {
-      const name = $('#eName').value.trim().slice(0, 80); const items = cleanItems($('#eIng').value);
-      if (!name || !items.length) return;
-      if (await run(ensureStock(items))) await run(sb.from('menus').update({ name, items, status: 'active', approved_by: m.approved_by || S.me }).eq('id', m.id));
-      closeSheet();
-    };
-  }
 });
 
+const exists = (name) => S.menus.some((m) => m.name.toLowerCase() === name.toLowerCase());
 $('#ideaForm').onsubmit = async (e) => {
   e.preventDefault();
-  const name = $('#ideaName').value.trim().slice(0, 80); const items = cleanItems($('#ideaIng').value);
-  if (!name || !items.length) return;
-  if (await run(sb.from('menus').insert({ name, items, status: 'pending' }))) { $('#ideaForm').reset(); toast('Sent for approval — she’ll get a notification'); }
+  const name = $('#ideaName').value.trim().slice(0, 80); if (!name) return;
+  if (exists(name)) { toast('That one is already on the list'); return; }
+  if (await run(sb.from('menus').insert({ name, items: [], status: 'pending', in_stock: true }))) { $('#ideaForm').reset(); toast('Sent for approval'); }
 };
 $('#addStock').onsubmit = async (e) => {
   e.preventDefault();
-  const n = $('#newItem').value.trim().slice(0, 60); if (!n) return;
-  if (S.stock[slug(n)]) { toast('Already on the list'); return; }
-  if (await run(sb.from('stock').insert({ id: slug(n), name: n, in_stock: true }))) $('#newItem').value = '';
+  const name = $('#newItem').value.trim().slice(0, 80); if (!name) return;
+  if (exists(name)) { toast('Already on the list'); return; }
+  if (await run(sb.from('menus').insert({ name, items: [], status: 'active', in_stock: true, approved_by: S.me }))) $('#newItem').value = '';
 };
 
 // ---------- push ----------
@@ -144,6 +145,7 @@ async function pushState() {
   const bar = $('#pushbar');
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) { bar.hidden = false; $('#pushTxt').textContent = 'This browser can’t do notifications. Open the app in Chrome.'; $('#pushBtn').hidden = true; return; }
   swReg = swReg || (await navigator.serviceWorker.register('/sw.js'));
+  swReg.update().catch(() => {});
   const sub = await swReg.pushManager.getSubscription();
   if (Notification.permission === 'denied') { bar.hidden = false; $('#pushTxt').textContent = 'Notifications are blocked. Allow them in Chrome’s site settings for this app.'; $('#pushBtn').hidden = true; return; }
   if (sub && Notification.permission === 'granted') { bar.hidden = true; await saveSub(sub); return; }
@@ -198,11 +200,15 @@ async function onSession(session) {
   const name = session.user.user_metadata?.name || '';
   if (name) await sb.from('profiles').upsert({ id: S.me, name }, { onConflict: 'id' });
   $('#hello').textContent = name ? `Good morning, ${name.split(' ')[0]}.` : 'Good morning.';
-  showAuth(false); setTab(location.hash.slice(1) || 'order');
-  await Promise.all(['menus', 'stock', 'orders', 'profiles'].map(load));
+  showAuth(false); setTab(new URLSearchParams(location.search).get('order') ? 'order' : (location.hash.slice(1) || 'order'));
+  await Promise.all(['menus', 'orders', 'profiles'].map(load));
+  handleLink();
   subscribe(); pushState().catch(() => {});
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) ['menus', 'stock', 'orders'].forEach(reload); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) ['menus', 'orders'].forEach(reload); });
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.type === 'open' && e.data.url) { history.replaceState(null, '', e.data.url); if (S.me) load('orders').then(handleLink); }
+});
 
-if (!C.SUPABASE_URL) warn('Missing config.js — see README.');
+if (!C.SUPABASE_URL) warn('Missing config.js');
 sb.auth.onAuthStateChange((_ev, session) => { setTimeout(() => onSession(session), 0); });
